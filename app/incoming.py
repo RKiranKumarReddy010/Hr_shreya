@@ -199,6 +199,58 @@ class IncomingMailProcessor:
                 processed += 1
         return processed
 
+    def watch_inbox_idle(self, stop_event: Any = None, idle_timeout_sec: int = 600) -> None:
+        """
+        Keep an IMAP IDLE (RFC 2177) connection open to respond immediately when new mail arrives.
+        Automatically reconnects on network drops.
+        """
+        logger.info("Starting IMAP IDLE real-time listener on %s:%s", self.settings.imap_host, self.settings.imap_port)
+        while not (stop_event and stop_event.is_set()):
+            try:
+                # Process any unread mail before entering IDLE
+                self.poll_and_process()
+
+                with imaplib.IMAP4_SSL(
+                    self.settings.imap_host, self.settings.imap_port
+                ) as imap:
+                    imap.login(self.settings.email_address, self.settings.email_password)
+                    imap.select("INBOX")
+                    tag = imap._new_tag()
+                    imap.send(tag + b" IDLE\r\n")
+                    ack = imap.readline()
+                    if not ack.startswith(b"+"):
+                        logger.warning("IMAP IDLE not accepted (%r); falling back to 5s wait.", ack)
+                        time.sleep(5)
+                        continue
+
+                    imap.sock.settimeout(idle_timeout_sec)
+                    while not (stop_event and stop_event.is_set()):
+                        try:
+                            line = imap.readline()
+                        except TimeoutError:
+                            break
+                        if not line:
+                            break
+                        upper = line.upper()
+                        if b"EXISTS" in upper or b"RECENT" in upper:
+                            logger.info("[IDLE] New mail notification received; processing immediately.")
+                            break
+
+                    try:
+                        imap.send(b"DONE\r\n")
+                        imap.readline()
+                    except Exception:
+                        pass
+
+                # Fetch & reply immediately
+                self.poll_and_process()
+            except imaplib.IMAP4.error as exc:
+                logger.warning("IMAP IDLE error (%s); retrying in 5s.", exc)
+                time.sleep(5)
+            except (OSError, TimeoutError) as exc:
+                logger.warning("IMAP IDLE connection dropped (%s); reconnecting in 3s.", exc)
+                time.sleep(3)
+
     def process_message(self, msg: Message) -> bool:
         """Process a single parsed email.Message. Returns True if handled."""
         _, sender_raw = parseaddr(msg.get("From") or "")

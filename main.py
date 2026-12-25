@@ -5,6 +5,7 @@ import imaplib
 import logging
 import os
 import smtplib
+import threading
 import time
 
 from app.calendar_meet import CalendarMeetService
@@ -96,7 +97,19 @@ def main() -> None:
 
     scheduler = create_scheduler(settings, incoming, tasks, calendar)
     scheduler.start()
-    logger.info("Shreya started (DRY_RUN=%s, model=%s).", settings.dry_run, settings.gemini_model)
+    stop_event = threading.Event()
+    idle_thread = threading.Thread(
+        target=incoming.watch_inbox_idle,
+        kwargs={"stop_event": stop_event},
+        daemon=True,
+        name="imap-idle-listener",
+    )
+    idle_thread.start()
+    logger.info(
+        "Shreya started with IMAP IDLE real-time listener (DRY_RUN=%s, model=%s).",
+        settings.dry_run,
+        settings.gemini_model,
+    )
 
     try:
         if args.serve_api:
@@ -108,7 +121,8 @@ def main() -> None:
             while True:
                 time.sleep(1)
     except (KeyboardInterrupt, SystemExit):
-        logger.info("Shutting down scheduler...")
+        logger.info("Shutting down scheduler and IMAP IDLE listener...")
+        stop_event.set()
         scheduler.shutdown()
 
 
