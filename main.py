@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import imaplib
 import logging
+import os
 import smtplib
 import time
 
@@ -17,6 +18,13 @@ from app.logging_utils import setup_logging
 from app.mailer import Mailer
 from app.scheduler import create_scheduler
 from app.tasks import TaskService
+from app.web import create_app
+
+
+_settings = get_settings()
+_log_path = "/tmp/shreya.log" if os.environ.get("VERCEL") else "logs/shreya.log"
+setup_logging(secrets=_settings.secret_values(), log_file=_log_path)
+app = create_app()
 
 
 def build_services():

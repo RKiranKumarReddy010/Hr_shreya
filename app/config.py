@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -95,6 +96,8 @@ class Settings(BaseSettings):
 
     @property
     def db_file(self) -> Path:
+        if os.environ.get("VERCEL") and self.database_path == "data/shreya.db":
+            return Path("/tmp/shreya.db")
         return Path(self.database_path)
 
     def secret_values(self) -> list[str]:
