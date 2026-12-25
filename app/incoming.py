@@ -145,8 +145,8 @@ class IncomingMailProcessor:
     def calendar_service(self, value: CalendarMeetService | None) -> None:
         self.agent.calendar_service = value
 
-    def poll_and_process(self, max_retries: int = 3) -> int:
-        """Fetch unread emails via IMAP SSL and process each one. Returns processed count."""
+    def poll_and_process(self, max_retries: int = 3, max_messages: int = 5) -> int:
+        """Fetch unread emails via IMAP SSL and process up to max_messages. Returns processed count."""
         raw_messages: list[bytes] = []
         last_exc: Exception | None = None
 
@@ -160,7 +160,7 @@ class IncomingMailProcessor:
                     status, data = imap.search(None, "UNSEEN")
                     if status != "OK" or not data or not data[0]:
                         return 0
-                    uids = data[0].split()
+                    uids = data[0].split()[-max_messages:]
                     for uid in uids:
                         st, msg_data = imap.fetch(uid, "(RFC822)")
                         if st == "OK" and msg_data and isinstance(msg_data[0], tuple):

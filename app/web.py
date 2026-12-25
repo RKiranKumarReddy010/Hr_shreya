@@ -62,29 +62,38 @@ def create_app() -> FastAPI:
             "recent_emails": db.get_short_term_memory(days=7, limit=25),
         }
 
-    @api.post("/jobs/poll-mail")
+    @api.api_route("/jobs/poll-mail", methods=["GET", "POST"])
     def trigger_poll_mail() -> dict[str, int]:
         return {"processed": incoming.poll_and_process()}
 
-    @api.post("/jobs/morning-briefing")
+    @api.api_route("/jobs/morning-briefing", methods=["GET", "POST"])
     def trigger_morning_briefing() -> dict[str, int]:
         return {"sent": tasks.send_morning_briefings()}
 
-    @api.post("/jobs/evening-summary")
+    @api.api_route("/jobs/evening-summary", methods=["GET", "POST"])
     def trigger_evening_summary() -> dict[str, int | None]:
         return {"approval_id": tasks.prepare_evening_summary()}
 
-    @api.post("/jobs/task-reminders")
+    @api.api_route("/jobs/task-reminders", methods=["GET", "POST"])
     def trigger_task_reminders() -> dict[str, int]:
         return {"actions": tasks.run_task_reminders_and_followups()}
 
-    @api.post("/jobs/event-reminders")
+    @api.api_route("/jobs/event-reminders", methods=["GET", "POST"])
     def trigger_event_reminders() -> dict[str, int]:
         return {"sent": calendar.send_due_event_reminders()}
 
-    @api.post("/jobs/scheduled-emails")
+    @api.api_route("/jobs/scheduled-emails", methods=["GET", "POST"])
     def trigger_scheduled_emails() -> dict[str, int]:
         return {"sent": tasks.dispatch_scheduled_emails()}
+
+    @api.api_route("/jobs/tick", methods=["GET", "POST"])
+    def trigger_tick() -> dict[str, int]:
+        """Single endpoint for cron: poll mail, dispatch scheduled emails, and send event reminders."""
+        return {
+            "emails_processed": incoming.poll_and_process(),
+            "scheduled_sent": tasks.dispatch_scheduled_emails(),
+            "event_reminders": calendar.send_due_event_reminders(),
+        }
 
     @api.get("/hr/memory/{employee_email}")
     def hr_memory(employee_email: str) -> dict[str, object]:

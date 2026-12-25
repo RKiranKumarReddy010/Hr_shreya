@@ -171,3 +171,14 @@ def test_user_can_set_personal_rule_and_scheduled_email_dispatches(tmp_path: Pat
     assert tasks.dispatch_scheduled_emails() == 1
     assert db.get_due_scheduled_emails(datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()) == []
     assert sid > 0
+
+
+def test_extract_text_content_from_gemini_blocks() -> None:
+    from app.agent.graph import extract_text_content
+
+    blocks = [
+        {"type": "text", "text": "Hello Boss!", "extras": {"signature": "abc123"}},
+        {"type": "text", "text": "I have scheduled that for you."},
+    ]
+    assert extract_text_content(blocks) == "Hello Boss!\nI have scheduled that for you."
+    assert extract_text_content("Plain text") == "Plain text"

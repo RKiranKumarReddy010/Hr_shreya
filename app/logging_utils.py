@@ -21,8 +21,20 @@ class MemoryBufferHandler(logging.Handler):
             pass
 
 
-def get_recent_logs(limit: int = 100) -> list[str]:
-    return list(_MEMORY_LOGS)[-limit:]
+def get_recent_logs(limit: int = 100, log_file: str | Path | None = None) -> list[str]:
+    if _MEMORY_LOGS:
+        return list(_MEMORY_LOGS)[-limit:]
+    for candidate in ([log_file] if log_file else []) + ["/tmp/shreya.log", "logs/shreya.log"]:
+        if not candidate:
+            continue
+        p = Path(candidate)
+        if p.exists():
+            try:
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                return lines[-limit:]
+            except OSError:
+                pass
+    return []
 
 
 class SecretRedactingFilter(logging.Filter):

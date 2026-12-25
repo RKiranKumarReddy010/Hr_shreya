@@ -27,6 +27,21 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 
 
+def extract_text_content(content: Any) -> str:
+    """Extract clean plain text from LangChain message content (str or list of content blocks)."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                parts.append(str(item["text"]))
+        return "\n".join(parts).strip()
+    return str(content or "").strip()
+
+
 class ShreyaAgent:
     """LangGraph tool-calling agent for HR email orchestration, rules, tasks, and scheduling."""
 
@@ -393,7 +408,7 @@ class ShreyaAgent:
                 "2. If the sender asks to set a personal rule (e.g. 'call me boss'), call `set_rule` with scope='user'.\n"
                 "3. If Privileged HR/Admin asks to send/broadcast/schedule an email, assign a task, schedule a meeting, or share a blog, ALWAYS call the appropriate tool(s)!\n"
                 "4. If the email is just 'thanks', 'ok', 'got it', or 'FYI' with no action needed, respond with EXACTLY: NO_REPLY\n"
-                "5. Otherwise, after calling any needed tools, write a short, warm reply obeying all Active rules."
+                "5. Otherwise, after calling any needed tools, write a short, warm, concise reply (under 150 words) obeying all Active rules."
             )
             user_prompt = (
                 f"Sender's active tasks: {json.dumps(active_tasks, default=str)}\n"
@@ -406,7 +421,7 @@ class ShreyaAgent:
                 {"messages": [SystemMessage(content=sys_prompt), HumanMessage(content=user_prompt)]}
             )
             final_msg = result["messages"][-1]
-            reply_text = str(getattr(final_msg, "content", "") or "").strip()
+            reply_text = extract_text_content(getattr(final_msg, "content", ""))
             logger.info(
                 "[GENERATE] langgraph model=%s actions=%s reply_len=%d",
                 self.settings.gemini_model,
