@@ -6,12 +6,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-
 from app.config import Settings
 from app.db import Database
 from app.mailer import Mailer
@@ -35,7 +29,11 @@ class CalendarMeetService:
     def _now(self) -> datetime:
         return datetime.now(self.settings.tz)
 
-    def get_credentials(self) -> Credentials | None:
+    def get_credentials(self) -> Any:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+
         token_path = Path(self.settings.google_oauth_token_file)
         secrets_path = Path(self.settings.google_oauth_client_secrets)
         creds: Credentials | None = None
@@ -65,6 +63,8 @@ class CalendarMeetService:
         return creds
 
     def _build_clients(self) -> tuple[Any, Any] | tuple[None, None]:
+        from googleapiclient.discovery import build
+
         creds = self.get_credentials()
         if not creds:
             return None, None
@@ -74,6 +74,8 @@ class CalendarMeetService:
 
     def _try_set_meet_open(self, meet_client: Any, space_name: str) -> tuple[bool, str]:
         """Set Meet space accessType=OPEN via Meet REST API v2. Returns (ok, reason)."""
+        from googleapiclient.errors import HttpError
+
         if not space_name:
             return False, "Missing Meet space name"
         try:

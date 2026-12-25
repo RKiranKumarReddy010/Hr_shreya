@@ -1,3 +1,25 @@
+[project]
+name = "shreya-hr-assistant"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=1.0.0",
+    "langchain>=0.3.0",
+    "langchain-core>=0.3.0",
+    "langchain-google-genai>=2.0.0",
+    "langgraph>=0.2.0",
+    "APScheduler>=3.10.4,<4.0.0",
+    "python-dotenv>=1.0.1",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.2.1",
+    "google-api-python-client>=2.140.0",
+    "google-auth-httplib2>=0.2.0",
+    "google-auth-oauthlib>=1.2.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "tzdata>=2024.1",
+]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
