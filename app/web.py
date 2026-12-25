@@ -61,6 +61,10 @@ def create_app() -> FastAPI:
     def trigger_event_reminders() -> dict[str, int]:
         return {"sent": calendar.send_due_event_reminders()}
 
+    @api.post("/jobs/scheduled-emails")
+    def trigger_scheduled_emails() -> dict[str, int]:
+        return {"sent": tasks.dispatch_scheduled_emails()}
+
     @api.get("/hr/memory/{employee_email}")
     def hr_memory(employee_email: str) -> dict[str, object]:
         if not employee_email:

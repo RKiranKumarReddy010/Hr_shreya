@@ -107,6 +107,28 @@ CREATE TABLE IF NOT EXISTS app_state (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL, -- user, global
+    owner_email TEXT COLLATE NOCASE,
+    rule_text TEXT NOT NULL,
+    created_by TEXT NOT NULL COLLATE NOCASE,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_emails (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient TEXT NOT NULL COLLATE NOCASE,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    send_at TEXT NOT NULL,
+    created_by TEXT NOT NULL COLLATE NOCASE,
+    status TEXT NOT NULL DEFAULT 'pending', -- pending, sent, cancelled, failed
+    sent_at TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -573,4 +595,84 @@ class Database:
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
                 """,
                 (key, value, now),
+            )
+
+    # --- Custom Rules (per-user & global) ---
+    def add_rule(
+        self,
+        *,
+        scope: str,
+        rule_text: str,
+        created_by: str,
+        owner_email: str | None = None,
+    ) -> int:
+        now = self._now_iso()
+        owner_norm = owner_email.strip().lower() if owner_email else None
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO rules (scope, owner_email, rule_text, created_by, active, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (scope, owner_norm, rule_text.strip(), created_by.strip().lower(), now),
+            )
+            return int(cur.lastrowid)
+
+    def get_effective_rules(self, user_email: str | None = None) -> list[dict[str, Any]]:
+        norm = (user_email or "").strip().lower()
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM rules
+                WHERE active = 1 AND (scope = 'global' OR (scope = 'user' AND owner_email = ?))
+                ORDER BY id ASC
+                """,
+                (norm,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    # --- Scheduled Emails ---
+    def schedule_email(
+        self,
+        *,
+        recipient: str,
+        subject: str,
+        body: str,
+        send_at: str,
+        created_by: str,
+    ) -> int:
+        now = self._now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scheduled_emails (recipient, subject, body, send_at, created_by, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (recipient.strip().lower(), subject.strip(), body.strip(), send_at, created_by.strip().lower(), now),
+            )
+            return int(cur.lastrowid)
+
+    def get_due_scheduled_emails(self, now_iso: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM scheduled_emails
+                WHERE status = 'pending' AND send_at <= ?
+                ORDER BY send_at ASC
+                """,
+                (now_iso,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def mark_scheduled_email_status(self, scheduled_id: int, status: str) -> None:
+        now = self._now_iso()
+        sent_at = now if status == "sent" else None
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_emails
+                SET status = ?, sent_at = COALESCE(?, sent_at)
+                WHERE id = ?
+                """,
+                (status, sent_at, scheduled_id),
             )

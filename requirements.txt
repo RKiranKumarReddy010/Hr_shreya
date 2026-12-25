@@ -1,4 +1,8 @@
 google-genai>=1.0.0
+langchain>=0.3.0
+langchain-core>=0.3.0
+langchain-google-genai>=2.0.0
+langgraph>=0.2.0
 APScheduler>=3.10.4,<4.0.0
 python-dotenv>=1.0.1
 pydantic>=2.7.0

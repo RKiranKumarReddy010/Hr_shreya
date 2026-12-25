@@ -48,12 +48,21 @@ def create_scheduler(
         replace_existing=True,
     )
 
-    # Incoming mail check every 2 minutes (runs immediately on startup, well within 5 mins)
+    # Incoming mail check every 30 seconds (runs immediately on startup for ASAP replies)
     scheduler.add_job(
         incoming.poll_and_process,
-        trigger=IntervalTrigger(minutes=2, timezone=settings.tz),
+        trigger=IntervalTrigger(seconds=30, timezone=settings.tz),
         next_run_time=datetime.now(settings.tz),
         id="incoming_mail_poll",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    # Dispatch scheduled emails every 1 minute
+    scheduler.add_job(
+        tasks.dispatch_scheduled_emails,
+        trigger=IntervalTrigger(minutes=1, timezone=settings.tz),
+        id="scheduled_emails_dispatch",
         replace_existing=True,
         max_instances=1,
     )

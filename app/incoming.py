@@ -17,6 +17,7 @@ from app.llm import GeminiClient
 from app.mailer import Mailer
 
 if TYPE_CHECKING:
+    from app.agent.graph import ShreyaAgent
     from app.calendar_meet import CalendarMeetService
     from app.tasks import TaskService
 
@@ -53,9 +54,9 @@ def extract_plain_body(msg: Message) -> str:
     return ""
 
 
-def check_email_auth_passed(msg: Message) -> tuple[bool, str]:
+def check_email_auth_passed(msg: Message, *, strict_dkim: bool = True) -> tuple[bool, str]:
     """
-    Verify SPF, DKIM, and DMARC passed using Authentication-Results headers.
+    Verify SPF (and DKIM when strict_dkim=True) passed using Authentication-Results headers.
     Returns (passed, reason).
     """
     auth_headers = msg.get_all("Authentication-Results", []) + msg.get_all(
@@ -69,15 +70,15 @@ def check_email_auth_passed(msg: Message) -> tuple[bool, str]:
     dkim_ok = bool(re.search(r"\bdkim=pass\b", combined))
     dmarc_ok = bool(re.search(r"\bdmarc=(pass|bestguesspass)\b", combined))
 
-    if spf_ok and dkim_ok:
-        if not dmarc_ok:
-            logger.debug("SPF and DKIM passed; DMARC not aligned/present (%s)", combined[:120])
-        return True, "spf=pass, dkim=pass"
+    if spf_ok and (dkim_ok or not strict_dkim):
+        if not dkim_ok or not dmarc_ok:
+            logger.debug("SPF passed (dkim=%s, dmarc=%s)", dkim_ok, dmarc_ok)
+        return True, "spf=pass" + (", dkim=pass" if dkim_ok else "")
 
     missing = []
     if not spf_ok:
         missing.append("spf")
-    if not dkim_ok:
+    if strict_dkim and not dkim_ok:
         missing.append("dkim")
     return False, f"Failed/missing auth checks: {', '.join(missing)}"
 
@@ -108,13 +109,41 @@ class IncomingMailProcessor:
         mailer: Mailer,
         task_service: TaskService | None = None,
         calendar_service: CalendarMeetService | None = None,
+        agent: ShreyaAgent | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.llm = llm
         self.mailer = mailer
-        self.task_service = task_service
-        self.calendar_service = calendar_service
+        if agent is None:
+            from app.agent.graph import ShreyaAgent as _ShreyaAgent
+
+            self.agent = _ShreyaAgent(
+                settings=settings,
+                db=db,
+                mailer=mailer,
+                llm_fallback=llm,
+                task_service=task_service,
+                calendar_service=calendar_service,
+            )
+        else:
+            self.agent = agent
+
+    @property
+    def task_service(self) -> TaskService | None:
+        return self.agent.task_service
+
+    @task_service.setter
+    def task_service(self, value: TaskService | None) -> None:
+        self.agent.task_service = value
+
+    @property
+    def calendar_service(self) -> CalendarMeetService | None:
+        return self.agent.calendar_service
+
+    @calendar_service.setter
+    def calendar_service(self, value: CalendarMeetService | None) -> None:
+        self.agent.calendar_service = value
 
     def poll_and_process(self, max_retries: int = 3) -> int:
         """Fetch unread emails via IMAP SSL and process each one. Returns processed count."""
@@ -220,186 +249,37 @@ class IncomingMailProcessor:
             logger.info("Ignoring auto-reply/newsletter from=%s subject=%r", sender, subject)
             return False
 
-        # Check sender authorization: HR or active team member only
-        is_hr = sender == self.settings.hr_email.lower()
+        # Check sender authorization: HR, Admin, or active team member only
+        is_privileged = self.settings.is_privileged(sender)
         emp = self.db.get_employee(sender)
         is_active_member = bool(emp and emp.get("active"))
-        if not (is_hr or is_active_member):
+        if not (is_privileged or is_active_member):
             logger.info("Ignoring unauthorized/inactive sender=%s", sender)
             return False
 
-        # Verify SPF/DKIM/DMARC passed
-        auth_ok, auth_reason = check_email_auth_passed(msg)
+        # Verify email auth passed
+        auth_ok, auth_reason = check_email_auth_passed(
+            msg, strict_dkim=self.settings.strict_dkim
+        )
         if not auth_ok:
             logger.warning(
                 "Email auth failed for sender=%s (%s); ignoring.", sender, auth_reason
             )
             return False
 
-        # Gather context for Gemini
-        active_tasks = self.db.list_tasks(
-            owner_email=sender, statuses=["pending", "in_progress", "blocked"]
-        )
-        recent_thread = (
-            self.db.get_short_term_memory(days=7, thread_id=thread_id, limit=10)
-            if thread_id
-            else []
-        )
-        pending_approval = (
-            self.db.get_latest_pending_approval("evening_summary") if is_hr else None
-        )
-
-        active_employees = self.db.list_active_employees()
-        analysis = self.llm.analyze_incoming_email(
+        reply_needed, reply_body = self.agent.process_email_with_agent(
             sender=sender,
-            is_hr=is_hr,
+            is_privileged=is_privileged,
             subject=subject,
             body=body,
-            active_tasks=active_tasks,
-            recent_thread_messages=recent_thread,
-            has_pending_hr_summary_approval=pending_approval is not None,
-            active_employees=active_employees,
+            message_id=message_id,
+            thread_id=thread_id,
         )
-
-        # 1. Apply task status updates even if no reply is sent
-        for update in analysis.get("task_updates") or []:
-            task_id = update.get("task_id")
-            new_status = update.get("new_status")
-            if isinstance(task_id, int) and new_status in {"done", "in_progress", "blocked"}:
-                if self.db.update_task_status(task_id, new_status):
-                    task = self.db.get_task(task_id)
-                    title = task["title"] if task else f"Task #{task_id}"
-                    self.db.record_long_term_memory(
-                        sender,
-                        f"task_{new_status}",
-                        f"Updated '{title}' to {new_status} via email",
-                        {"task_id": task_id, "message_id": message_id},
-                    )
-                    if new_status == "done" and self.task_service:
-                        self.task_service.appreciate_completion(sender, title, task_id)
-
-        # 2. Handle HR blog URL update (and optional immediate broadcast to everyone)
-        new_blog_url = (analysis.get("new_blog_url") or "").strip()
-        if is_hr and new_blog_url:
-            self.db.set_state("blog_url", new_blog_url)
-            logger.info("Updated blog_url from HR email: %s", new_blog_url)
-            if analysis.get("broadcast_blog_now") and self.task_service:
-                sent_count = self.task_service.broadcast_blog_to_team(new_blog_url)
-                self._send_thread_reply(
-                    to_email=sender,
-                    subject=subject,
-                    body=f"Done! Saved {new_blog_url} and sent it to {sent_count} active team member(s).",
-                    thread_id=thread_id,
-                    in_reply_to=message_id,
-                    references=references,
-                )
-            else:
-                self._send_thread_reply(
-                    to_email=sender,
-                    subject=subject,
-                    body=f"Got it! Saved {new_blog_url} for today's 6:00 PM team summary.",
-                    thread_id=thread_id,
-                    in_reply_to=message_id,
-                    references=references,
-                )
-            return True
-
-        # 2b. Handle HR outbound email instruction (only HR can instruct Shreya to email others)
-        send_instr = analysis.get("send_email_instruction") or {}
-        if is_hr and send_instr.get("should_send"):
-            raw_targets = send_instr.get("recipients") or []
-            target_emails: list[str] = []
-            active_map = {e["email"].lower(): e for e in active_employees}
-            for t in raw_targets:
-                t_norm = str(t).strip().lower()
-                if t_norm in {"all", "everyone"}:
-                    target_emails.extend(active_map.keys())
-                elif t_norm in active_map:
-                    target_emails.append(t_norm)
-                else:
-                    for e_mail, emp_row in active_map.items():
-                        if t_norm and t_norm in emp_row["name"].lower():
-                            target_emails.append(e_mail)
-
-            unique_targets = sorted(set(target_emails))
-            out_subject = (send_instr.get("subject") or "Message from Shreya — Omnitensors HR Assistant").strip()
-            out_body = (send_instr.get("body") or "").strip()
-            sent_to: list[str] = []
-            if unique_targets and out_body:
-                for target in unique_targets:
-                    if self.mailer.send_email(
-                        to_email=target,
-                        subject=out_subject,
-                        body=out_body,
-                        idempotency_key=f"hr-cmd:{message_id}:{target}",
-                    ):
-                        sent_to.append(target)
-                self._send_thread_reply(
-                    to_email=sender,
-                    subject=subject,
-                    body=(
-                        f"Done! Sent email '{out_subject}' to: {', '.join(sent_to)}."
-                        if sent_to
-                        else "No matching active recipients found to send the email."
-                    ),
-                    thread_id=thread_id,
-                    in_reply_to=message_id,
-                    references=references,
-                )
-                return True
-
-        # 3. Handle HR approval for evening summary
-        decision = analysis.get("hr_approval_decision")
-        if is_hr and pending_approval and decision in {"approved", "rejected"}:
-            self.db.resolve_hr_approval(pending_approval["id"], decision)
-            if decision == "approved" and self.task_service:
-                payload = json.loads(pending_approval["payload_json"])
-                self.task_service.broadcast_evening_summary(
-                    payload.get("summary_text", ""),
-                    approval_id=pending_approval["id"],
-                )
-            return True
-
-        # 4. Handle Meeting / Calendar requests
-        meeting_intent = analysis.get("meeting_intent") or {}
-        if meeting_intent.get("action") in {"schedule", "reschedule", "cancel"} and self.calendar_service:
-            reply_text = self.calendar_service.handle_meeting_intent(
-                sender=sender,
-                is_hr=is_hr,
-                intent=meeting_intent,
-            )
-            if reply_text:
-                self._send_thread_reply(
-                    to_email=sender,
-                    subject=subject,
-                    body=reply_text,
-                    thread_id=thread_id,
-                    in_reply_to=message_id,
-                    references=references,
-                )
-            return True
-
-        # 5. Escalate blockers, sensitive topics, or unsure emails to HR
-        if analysis.get("escalate_to_hr"):
-            reason = analysis.get("escalation_reason") or analysis.get("category", "review")
-            self.mailer.alert_hr(
-                f"Escalation ({reason}) from {sender}",
-                f"From: {sender}\nSubject: {subject}\nReason: {reason}\n\n--- Message ---\n{body}",
-                idempotency_key=f"escalate:{message_id}" if message_id else None,
-            )
-            self.db.record_long_term_memory(
-                sender,
-                "hr_escalation",
-                f"Escalated email ({reason}): {subject}",
-                {"message_id": message_id, "category": analysis.get("category")},
-            )
-
-        # 6. Reply in same thread to sender only (max 3 replies/thread/day)
-        if analysis.get("reply_needed") and analysis.get("reply_body"):
+        if reply_needed and reply_body:
             self._send_thread_reply(
                 to_email=sender,
                 subject=subject,
-                body=analysis["reply_body"],
+                body=reply_body,
                 thread_id=thread_id,
                 in_reply_to=message_id,
                 references=references,

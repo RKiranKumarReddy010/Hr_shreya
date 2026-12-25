@@ -277,3 +277,23 @@ class TaskService:
             ),
             idempotency_key=f"appreciate:{task_id}",
         )
+
+    def dispatch_scheduled_emails(self) -> int:
+        """Send any scheduled_emails whose send_at <= now."""
+        now_iso = self._now().isoformat()
+        due = self.db.get_due_scheduled_emails(now_iso)
+        sent = 0
+        for item in due:
+            sid = int(item["id"])
+            msg_id = self.mailer.send_email(
+                to_email=item["recipient"],
+                subject=item["subject"],
+                body=item["body"],
+                idempotency_key=f"scheduled-email:{sid}",
+            )
+            if msg_id:
+                self.db.mark_scheduled_email_status(sid, "sent")
+                sent += 1
+            else:
+                self.db.mark_scheduled_email_status(sid, "failed")
+        return sent

@@ -138,3 +138,36 @@ def test_hr_instructs_shreya_to_send_intro_email(tmp_path: Path) -> None:
     recipients = {m["original_recipient"] for m in sent_logs}
     assert "aarav@omnitensors.in" in recipients
     assert "hr@omnitensors.in" in recipients
+
+
+def test_user_can_set_personal_rule_and_scheduled_email_dispatches(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from app.tasks import TaskService
+
+    settings, db, proc = _setup_processor(tmp_path)
+    tasks = TaskService(settings, db, proc.llm, proc.mailer)
+
+    # 1. User sets a personal rule ("call me boss")
+    rule_msg = _make_email(
+        "aarav@omnitensors.in",
+        "Preference",
+        "Please call me boss from now on.",
+        message_id="<rule-1@omnitensors.in>",
+    )
+    assert proc.process_message(rule_msg) is True
+    rules = db.get_effective_rules("aarav@omnitensors.in")
+    assert any("boss" in r["rule_text"].lower() for r in rules)
+
+    # 2. Scheduled email dispatches when due
+    past_iso = (datetime.now(ZoneInfo("Asia/Kolkata")) - timedelta(minutes=1)).isoformat()
+    sid = db.schedule_email(
+        recipient="aarav@omnitensors.in",
+        subject="Scheduled Check-in",
+        body="Hello boss!",
+        send_at=past_iso,
+        created_by="hr@omnitensors.in",
+    )
+    assert tasks.dispatch_scheduled_emails() == 1
+    assert db.get_due_scheduled_emails(datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()) == []
+    assert sid > 0

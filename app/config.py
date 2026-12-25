@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     email_address: str = Field(default="shreya.omnitensors@gmail.com", alias="EMAIL_ADDRESS")
     email_password: str = Field(default="", alias="EMAIL_PASSWORD")
     hr_email: str = Field(default="hr@omnitensors.in", alias="HR_EMAIL")
+    admin_emails_raw: str = Field(default="kiran.kumar@omnitensors.in", alias="ADMIN_EMAILS")
+    strict_dkim: bool = Field(default=False, alias="STRICT_DKIM")
 
     smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
     smtp_port: int = Field(default=465, alias="SMTP_PORT")
@@ -102,6 +104,18 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> list[str]:
         return [s for s in (self.email_password, self.gemini_api_key) if s]
+
+    @property
+    def admin_emails(self) -> set[str]:
+        return {
+            e.strip().lower()
+            for e in self.admin_emails_raw.split(",")
+            if e.strip()
+        }
+
+    def is_privileged(self, email: str) -> bool:
+        norm = (email or "").strip().lower()
+        return norm == self.hr_email.lower() or norm in self.admin_emails
 
 
 @lru_cache(maxsize=1)
