@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from fastapi import FastAPI, HTTPException
 
 from app.calendar_meet import CalendarMeetService
@@ -15,6 +16,11 @@ def create_app() -> FastAPI:
     """Optional FastAPI app for health checks and manual/cron triggers."""
     settings = get_settings()
     db = Database(settings.db_file, tz_name=settings.timezone)
+    if not db.list_active_employees():
+        for candidate in (Path("data/employees.csv"), Path("data/employees.sample.csv")):
+            if candidate.exists():
+                db.import_employees_csv(candidate)
+                break
     llm = GeminiClient(settings)
     mailer = Mailer(settings, db)
     tasks = TaskService(settings, db, llm, mailer)
