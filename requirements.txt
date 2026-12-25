@@ -1,0 +1,12 @@
+google-genai>=1.0.0
+APScheduler>=3.10.4,<4.0.0
+python-dotenv>=1.0.1
+pydantic>=2.7.0
+pydantic-settings>=2.2.1
+google-api-python-client>=2.140.0
+google-auth-httplib2>=0.2.0
+google-auth-oauthlib>=1.2.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pytest>=8.2.0
+tzdata>=2024.1
