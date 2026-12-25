@@ -32,6 +32,7 @@ def create_app() -> FastAPI:
     api = FastAPI(title="Shreya - Omnitensors HR Email Assistant")
 
     @api.get("/")
+    @api.get("/api/index")
     def root() -> dict[str, object]:
         return {
             "service": "Shreya - Omnitensors HR Email Assistant",
