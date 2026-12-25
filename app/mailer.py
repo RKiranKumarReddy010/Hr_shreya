@@ -1,16 +1,51 @@
 from __future__ import annotations
 
+import html
 import logging
 import smtplib
 import time
 from email.message import EmailMessage
-from email.utils import make_msgid
-from typing import Callable
+from email.utils import formataddr, make_msgid
 
 from app.config import Settings
 from app.db import Database
 
 logger = logging.getLogger("shreya.mailer")
+
+
+def _format_html_email(plain_body: str, sender_name: str) -> str:
+    """Render clean, structured HTML from plain-text paragraphs and bullet lines."""
+    blocks: list[str] = []
+    list_items: list[str] = []
+
+    def flush_list() -> None:
+        if list_items:
+            blocks.append("<ul style='margin:8px 0 12px 20px;padding:0;'>" + "".join(list_items) + "</ul>")
+            list_items.clear()
+
+    for raw_line in plain_body.strip().splitlines():
+        line = raw_line.strip()
+        if not line:
+            flush_list()
+            continue
+        if line.startswith(("- ", "* ", "• ")):
+            item_text = html.escape(line[2:].strip())
+            list_items.append(f"<li style='margin:4px 0;'>{item_text}</li>")
+        else:
+            flush_list()
+            blocks.append(f"<p style='margin:0 0 10px 0;'>{html.escape(line)}</p>")
+    flush_list()
+
+    content_html = "\n".join(blocks)
+    return (
+        "<!DOCTYPE html><html><body style='font-family:Segoe UI,Arial,sans-serif;"
+        "font-size:14px;line-height:1.55;color:#1f2937;background:#ffffff;margin:0;padding:16px;'>"
+        "<div style='max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:8px;padding:20px;'>"
+        f"{content_html}"
+        "<hr style='border:none;border-top:1px solid #e5e7eb;margin:16px 0 10px 0;'>"
+        f"<p style='font-size:12px;color:#6b7280;margin:0;'>{html.escape(sender_name)} | Omnitensors</p>"
+        "</div></body></html>"
+    )
 
 
 class EmailDeliveryError(Exception):
@@ -57,8 +92,10 @@ class Mailer:
         message_id = make_msgid(domain="gmail.com")
         effective_thread_id = thread_id or message_id
 
+        from_addr = self.settings.from_email or self.settings.email_address
         msg = EmailMessage()
-        msg["From"] = self.settings.email_address
+        msg["From"] = formataddr((self.settings.from_name, from_addr))
+        msg["Reply-To"] = from_addr
         msg["To"] = effective_recipient
         msg["Subject"] = effective_subject
         msg["Message-ID"] = message_id
@@ -69,6 +106,7 @@ class Mailer:
         elif in_reply_to:
             msg["References"] = in_reply_to
         msg.set_content(body)
+        msg.add_alternative(_format_html_email(body, self.settings.from_name), subtype="html")
 
         if self.settings.dry_run:
             logger.info(

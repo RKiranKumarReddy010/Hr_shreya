@@ -408,7 +408,7 @@ class ShreyaAgent:
                 "2. If the sender asks to set a personal rule (e.g. 'call me boss'), call `set_rule` with scope='user'.\n"
                 "3. If Privileged HR/Admin asks to send/broadcast/schedule an email, assign a task, schedule a meeting, or share a blog, ALWAYS call the appropriate tool(s)!\n"
                 "4. If the email is just 'thanks', 'ok', 'got it', or 'FYI' with no action needed, respond with EXACTLY: NO_REPLY\n"
-                "5. Otherwise, after calling any needed tools, write a short, warm, concise reply (under 150 words) obeying all Active rules."
+                "5. Otherwise, after calling any needed tools, write a short, well-structured, warm reply (under 150 words, using short paragraphs or '-' bullet points) obeying all Active rules. Never include raw JSON or markdown clutter."
             )
             user_prompt = (
                 f"Sender's active tasks: {json.dumps(active_tasks, default=str)}\n"

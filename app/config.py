@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     email_address: str = Field(default="shreya.omnitensors@gmail.com", alias="EMAIL_ADDRESS")
     email_password: str = Field(default="", alias="EMAIL_PASSWORD")
     hr_email: str = Field(default="hr@omnitensors.in", alias="HR_EMAIL")
+    from_email: str = Field(default="hr@omnitensors.in", alias="FROM_EMAIL")
+    from_name: str = Field(default="Shreya - Omnitensors HR", alias="FROM_NAME")
     admin_emails_raw: str = Field(default="kiran.kumar@omnitensors.in", alias="ADMIN_EMAILS")
     strict_dkim: bool = Field(default=False, alias="STRICT_DKIM")
 
