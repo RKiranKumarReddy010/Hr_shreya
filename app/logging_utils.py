@@ -1,10 +1,28 @@
 from __future__ import annotations
 
 import logging
+import re
+import sys
+from collections import deque
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-import re
 from typing import Iterable
+
+_MEMORY_LOGS: deque[str] = deque(maxlen=300)
+
+
+class MemoryBufferHandler(logging.Handler):
+    """Keeps recent formatted log lines in memory for /logs inspection."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            _MEMORY_LOGS.append(self.format(record))
+        except Exception:
+            pass
+
+
+def get_recent_logs(limit: int = 100) -> list[str]:
+    return list(_MEMORY_LOGS)[-limit:]
 
 
 class SecretRedactingFilter(logging.Filter):
@@ -52,7 +70,7 @@ def setup_logging(
     level: int = logging.INFO,
     log_file: str | Path = "logs/shreya.log",
 ) -> logging.Logger:
-    """Configure console + rotating file logging with secret redaction."""
+    """Configure stdout + rotating file + memory-buffer logging with secret redaction."""
     root = logging.getLogger()
     root.setLevel(level)
     redactor = SecretRedactingFilter(secrets)
@@ -61,20 +79,30 @@ def setup_logging(
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    if not root.handlers:
-        stream_handler = logging.StreamHandler()
+    if not getattr(root, "_shreya_configured", False):
+        stream_handler = logging.StreamHandler(sys.stdout)
         stream_handler.setFormatter(formatter)
         stream_handler.addFilter(redactor)
         root.addHandler(stream_handler)
 
-        log_path = Path(log_file)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
-        )
-        file_handler.setFormatter(formatter)
-        file_handler.addFilter(redactor)
-        root.addHandler(file_handler)
+        mem_handler = MemoryBufferHandler()
+        mem_handler.setFormatter(formatter)
+        mem_handler.addFilter(redactor)
+        root.addHandler(mem_handler)
+
+        try:
+            log_path = Path(log_file)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = RotatingFileHandler(
+                log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
+            )
+            file_handler.setFormatter(formatter)
+            file_handler.addFilter(redactor)
+            root.addHandler(file_handler)
+        except OSError:
+            pass
+
+        root._shreya_configured = True  # type: ignore[attr-defined]
     else:
         for handler in root.handlers:
             handler.addFilter(redactor)

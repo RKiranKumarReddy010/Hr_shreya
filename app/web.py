@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 from fastapi import FastAPI, HTTPException
 
 from app.calendar_meet import CalendarMeetService
@@ -8,8 +9,11 @@ from app.config import get_settings
 from app.db import Database
 from app.incoming import IncomingMailProcessor
 from app.llm import GeminiClient
+from app.logging_utils import get_recent_logs
 from app.mailer import Mailer
 from app.tasks import TaskService
+
+logger = logging.getLogger("shreya.web")
 
 
 def create_app() -> FastAPI:
@@ -42,12 +46,20 @@ def create_app() -> FastAPI:
 
     @api.get("/health")
     def health() -> dict[str, object]:
+        logger.info("[HTTP] /health checked")
         return {
             "status": "ok",
             "dry_run": settings.dry_run,
             "model": settings.gemini_model,
             "timezone": settings.timezone,
             "active_employees": len(db.list_active_employees()),
+        }
+
+    @api.get("/logs")
+    def logs(limit: int = 100) -> dict[str, object]:
+        return {
+            "logs": get_recent_logs(limit=limit),
+            "recent_emails": db.get_short_term_memory(days=7, limit=25),
         }
 
     @api.post("/jobs/poll-mail")
