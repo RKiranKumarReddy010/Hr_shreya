@@ -7,8 +7,6 @@ import os
 import smtplib
 import time
 
-import uvicorn
-
 from app.calendar_meet import CalendarMeetService
 from app.config import get_settings
 from app.db import Database
@@ -102,6 +100,7 @@ def main() -> None:
 
     try:
         if args.serve_api:
+            import uvicorn
             from app.web import create_app
 
             uvicorn.run(create_app(), host="0.0.0.0", port=8000)
